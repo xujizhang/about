@@ -1,0 +1,209 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<meta name="referrer" content="no-referrer">
+<title>Preview</title>
+<style id="gateStyle">
+body{margin:0;min-height:90vh;display:flex;align-items:center;justify-content:center;font:15px/1.6 -apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei","Segoe UI",Roboto,sans-serif;color:#222;background:#f6f7f9}
+#gate{max-width:420px;width:92%;padding:26px 24px;background:#fff;border:1px solid #e4e7ee;border-radius:12px;text-align:center;box-shadow:0 2px 10px rgba(0,0,0,.04)}
+#m{color:#434b57}#f{display:none;margin-top:14px}
+input{width:100%;box-sizing:border-box;padding:9px 12px;font:inherit;border:1px solid #cfd5e0;border-radius:8px}
+button{margin-top:10px;padding:8px 18px;font:inherit;border:0;border-radius:8px;background:#2463c8;color:#fff;cursor:pointer;font-weight:600}
+</style>
+<style id="appStyle"></style>
+</head>
+<body>
+<div id="gate"><div id="m">Loading&hellip;</div><button id="r" type="button" style="display:none">Retry</button><form id="f"><input id="k" autocomplete="off" spellcheck="false" placeholder="Access code"><button type="submit">Open</button></form></div>
+<div id="app" style="display:none"></div>
+<script>
+(function () {
+  'use strict';
+  var m = document.getElementById('m'), f = document.getElementById('f'), rb = document.getElementById('r');
+  var gate = document.getElementById('gate'), app = document.getElementById('app');
+  var SK = 'pv3-papers-key', lastKey = null, cryptoKey = null, DOCS = null, blobCache = {};
+  var enc = new TextEncoder(), dec = new TextDecoder();
+
+  function pick(s) { var r = /(?:^|[#&?\s])k=([A-Za-z0-9]{4,32})/.exec('#' + (s || '')); return r ? r[1].toLowerCase() : null; }
+  function ask(msg) { m.textContent = msg; f.style.display = 'block'; rb.style.display = 'none'; }
+  function fail(msg) { m.textContent = msg; f.style.display = 'none'; rb.style.display = 'inline-block'; }
+  function stored() { try { return sessionStorage.getItem(SK); } catch (e) { return null; } }
+
+  function fetchBytes(url) {
+    return fetch(url, { cache: 'no-cache' }).then(function (r) {
+      if (!r.ok) throw new Error('http ' + r.status);
+      return r.arrayBuffer();
+    }).then(function (ab) { return new Uint8Array(ab); });
+  }
+
+  function decryptPdf(binName) {
+    if (blobCache[binName]) return Promise.resolve(blobCache[binName]);
+    return fetchBytes(binName).then(function (b) {
+      if (dec.decode(b.subarray(0, 4)) !== 'PV3F') throw new Error('format');
+      var iv = b.subarray(4, 16), ct = b.subarray(16);
+      return crypto.subtle.decrypt(
+        { name: 'AES-GCM', iv: iv, additionalData: enc.encode('PV3:' + binName) },
+        cryptoKey, ct
+      );
+    }).then(function (pt) {
+      var u = URL.createObjectURL(new Blob([pt], { type: 'application/pdf' }));
+      blobCache[binName] = u;
+      return u;
+    });
+  }
+
+  function wireApp() {
+    var curSlug = null, curLang = 'zh';
+    var ov = document.getElementById('viewerOverlay');
+    var fr = document.getElementById('vFrame');
+    var st = document.getElementById('vStatus');
+    var vt = document.getElementById('vTitle');
+    var bZh = document.getElementById('vZh');
+    var bEn = document.getElementById('vEn');
+    var bNew = document.getElementById('vNew');
+    var bDl = document.getElementById('vDl');
+    var bClose = document.getElementById('vClose');
+
+    function docMeta(slug, lang) {
+      var d = DOCS[slug];
+      return {
+        title: lang === 'en' ? d.enTitle : d.title,
+        bin: lang === 'en' ? d.enBin : d.zhBin,
+        dl: lang === 'en' ? d.dlEn : d.dlZh,
+        kb: lang === 'en' ? d.enKb : d.zhKb
+      };
+    }
+
+    function renderViewer() {
+      var meta = docMeta(curSlug, curLang);
+      vt.textContent = meta.title;
+      bZh.classList.toggle('active', curLang === 'zh');
+      bEn.classList.toggle('active', curLang === 'en');
+      st.textContent = '正在加载并解密 PDF（约 ' + meta.kb + ' KB）…';
+      st.classList.add('show');
+      var reqSlug = curSlug, reqLang = curLang;
+      decryptPdf(meta.bin).then(function (url) {
+        if (curSlug !== reqSlug || curLang !== reqLang) return;
+        fr.src = url;
+        st.classList.remove('show');
+      }).catch(function () {
+        if (curSlug !== reqSlug || curLang !== reqLang) return;
+        st.textContent = 'PDF 加载失败，请检查网络后重试。';
+      });
+    }
+
+    function openViewer(slug, lang) {
+      curSlug = slug; curLang = lang || 'zh';
+      ov.classList.add('open');
+      document.body.style.overflow = 'hidden';
+      renderViewer();
+    }
+
+    function openNewTab(slug, lang) {
+      var meta = docMeta(slug, lang);
+      var w = window.open('', '_blank');
+      if (w) {
+        try {
+          w.document.title = meta.title;
+          w.document.body.innerHTML = '<p style="font-family:sans-serif;padding:24px;color:#444">正在加载并解密 PDF（约 ' + meta.kb + ' KB）…</p>';
+        } catch (e) {}
+      }
+      decryptPdf(meta.bin).then(function (url) {
+        if (w && !w.closed) w.location.replace(url);
+        else window.open(url, '_blank');
+      }).catch(function () {
+        if (w && !w.closed) w.document.body.innerHTML = '<p style="font-family:sans-serif;padding:24px;color:#b42318">加载失败，请返回重试。</p>';
+      });
+    }
+
+    function downloadPdf(slug, lang) {
+      var meta = docMeta(slug, lang);
+      decryptPdf(meta.bin).then(function (url) {
+        var a = document.createElement('a');
+        a.href = url; a.download = meta.dl;
+        document.body.appendChild(a); a.click(); a.remove();
+      });
+    }
+
+    function closeViewer() {
+      ov.classList.remove('open');
+      fr.src = 'about:blank';
+      st.classList.remove('show');
+      document.body.style.overflow = '';
+    }
+
+    app.addEventListener('click', function (e) {
+      var btn = e.target.closest('[data-act]');
+      if (btn) {
+        var act = btn.getAttribute('data-act');
+        var slug = btn.getAttribute('data-slug');
+        var lang = btn.getAttribute('data-lang');
+        if (act === 'view') openViewer(slug, lang);
+        else if (act === 'tab') openNewTab(slug, lang);
+        else if (act === 'dl') downloadPdf(slug, lang);
+        return;
+      }
+      var op = e.target.closest('[data-open]');
+      if (op) {
+        var el = document.getElementById(op.getAttribute('data-open'));
+        if (el && el.tagName === 'DETAILS') el.open = true;
+      }
+    });
+
+    bZh.addEventListener('click', function () { curLang = 'zh'; renderViewer(); });
+    bEn.addEventListener('click', function () { curLang = 'en'; renderViewer(); });
+    bNew.addEventListener('click', function () { if (curSlug) openNewTab(curSlug, curLang); });
+    bDl.addEventListener('click', function () { if (curSlug) downloadPdf(curSlug, curLang); });
+    bClose.addEventListener('click', closeViewer);
+    ov.addEventListener('click', function (e) { if (e.target === ov) closeViewer(); });
+    document.addEventListener('keydown', function (e) { if (e.key === 'Escape' && ov.classList.contains('open')) closeViewer(); });
+  }
+
+  function openHub(key) {
+    if (!key) { ask('Private preview. Please open with the full link or enter the access code.'); return; }
+    if (!(window.crypto && crypto.subtle && window.TextDecoder)) { m.textContent = 'Unsupported browser.'; return; }
+    lastKey = key; m.textContent = 'Loading…'; f.style.display = 'none'; rb.style.display = 'none';
+    fetchBytes('m.bin').then(function (b) {
+      if (dec.decode(b.subarray(0, 4)) !== 'PV3\u0000') throw new Error('format');
+      var salt = b.subarray(4, 20), iters = new DataView(b.buffer, b.byteOffset, b.byteLength).getUint32(20);
+      var iv = b.subarray(24, 36), ct = b.subarray(36);
+      return crypto.subtle.importKey('raw', enc.encode(key), 'PBKDF2', false, ['deriveKey']).then(function (base) {
+        return crypto.subtle.deriveKey({ name: 'PBKDF2', salt: salt, iterations: iters, hash: 'SHA-256' }, base, { name: 'AES-GCM', length: 256 }, false, ['decrypt']);
+      }).then(function (ck) {
+        cryptoKey = ck;
+        return crypto.subtle.decrypt({ name: 'AES-GCM', iv: iv, additionalData: enc.encode('PV3:m.bin') }, ck, ct);
+      });
+    }).then(function (pt) {
+      var data = JSON.parse(dec.decode(new Uint8Array(pt)));
+      try { sessionStorage.setItem(SK, key); } catch (e) {}
+      document.title = data.title || 'Preview';
+      document.getElementById('gateStyle').remove();
+      document.getElementById('appStyle').textContent = data.css;
+      gate.style.display = 'none';
+      app.innerHTML = data.html;
+      app.style.display = 'block';
+      DOCS = data.docs;
+      wireApp();
+    }).catch(function (e) {
+      var s = String(e && e.message);
+      if (/^http |Failed to fetch|NetworkError/i.test(s)) { fail('Network error. Please retry.'); return; }
+      try { sessionStorage.removeItem(SK); } catch (x) {}
+      ask('Access code does not match. Please try again.');
+    });
+  }
+
+  rb.addEventListener('click', function () { openHub(lastKey); });
+  f.addEventListener('submit', function (e) {
+    e.preventDefault();
+    var v = document.getElementById('k').value.trim();
+    var k = pick(v) || (/^[A-Za-z0-9]{4,32}$/.test(v) ? v.toLowerCase() : null);
+    if (k) { history.replaceState(null, '', '#k=' + k); openHub(k); }
+    else ask('Invalid access code.');
+  });
+  openHub(pick(location.hash.slice(1)) || stored());
+})();
+</script>
+</body>
+</html>
