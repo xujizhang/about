@@ -86,9 +86,14 @@ button{margin-top:10px;padding:8px 18px;font:inherit;border:0;border-radius:8px;
         app.style.display = 'block';
         window.__HUB_DATA__ = payload.data;
         window.__HUB_HEROES__ = hmap;
+        window.__HUB_NEIGHBORS__ = payload.neighbors || null;
         window.__HUB_GET_PDF__ = function (paper, lang) {
           var bn = lang === 'zh' ? paper.zh_bin : paper.en_bin;
           return decryptBin(bn, 'application/pdf');
+        };
+        window.__HUB_GET_REF_PDF__ = function (refObj) {
+          if (!refObj || !refObj.bin) return Promise.reject(new Error('no ref pdf'));
+          return decryptBin(refObj.bin, 'application/pdf');
         };
         var sc = document.createElement('script');
         sc.textContent = payload.app_js;
